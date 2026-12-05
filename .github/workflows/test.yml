@@ -37,3 +37,11 @@ jobs:
           export PKG_CONFIG_PATH="$(go env GOMODCACHE)/github.com/open-quantum-safe/liboqs-go@v0.16.0/.config"
           go vet ./...
           go test -count=1 ./...
+
+      - name: govulncheck
+        env:
+          CGO_ENABLED: "1"
+          LD_LIBRARY_PATH: /usr/local/lib
+        run: |
+          export PKG_CONFIG_PATH="$(go env GOMODCACHE)/github.com/open-quantum-safe/liboqs-go@v0.16.0/.config"
+          go run golang.org/x/vuln/cmd/govulncheck@latest ./...

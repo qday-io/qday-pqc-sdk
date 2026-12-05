@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"log"
 
@@ -8,12 +9,15 @@ import (
 )
 
 func main() {
+	alg := flag.String("alg", "", "signature algorithm (required)")
+	flag.Parse()
+
 	mnemonic, err := pqc.NewMnemonic(24)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	signer, err := pqc.GenerateFromMnemonic(pqc.AlgMLDSA65, mnemonic, "")
+	signer, err := pqc.GenerateFromMnemonic(*alg, mnemonic, "")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -24,10 +28,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	ok, err := pqc.Verify(signer.Algorithm(), msg, sig, signer.PublicKey())
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Printf("mnemonic=%s\nalgorithm=%s valid=%v public_key_b64=%s\n",
-		mnemonic, signer.Algorithm(), ok, pqc.EncodeBase64(signer.PublicKey()))
+
+	fmt.Printf("algorithm=%s\n", signer.Algorithm())
+	fmt.Printf("message_b64=%s\n", pqc.EncodeBase64(msg))
+	fmt.Printf("public_key_b64=%s\n", pqc.EncodeBase64(signer.PublicKey()))
+	fmt.Printf("signature_b64=%s\n", pqc.EncodeBase64(sig))
 }

@@ -7,8 +7,8 @@ import (
 	"github.com/open-quantum-safe/liboqs-go/oqs"
 )
 
-// Verify reports whether signature is valid for message under publicKey.
-// A cryptographic mismatch returns (false, nil).
+// Verify is the verification flow: public key only, no secret key and no
+// keygen. A cryptographic mismatch returns (false, nil).
 func Verify(algName string, message, signature, publicKey []byte) (bool, error) {
 	return verify(algName, message, signature, nil, publicKey)
 }
@@ -47,7 +47,8 @@ func verify(algName string, message, signature, context, publicKey []byte) (bool
 	return ok, nil
 }
 
-// Verifier checks signatures against a fixed public key.
+// Verifier is a reusable verification flow for one algorithm and public key.
+// It never holds a secret key.
 type Verifier struct {
 	alg       string
 	publicKey []byte
@@ -105,6 +106,9 @@ func (v *Verifier) Verify(message, signature []byte) (bool, error) {
 	if v == nil {
 		return false, ErrAlgorithmRequired
 	}
+	if _, err := normalizeAlg(v.alg); err != nil {
+		return false, err
+	}
 	return Verify(v.alg, message, signature, v.publicKey)
 }
 
@@ -112,6 +116,9 @@ func (v *Verifier) Verify(message, signature []byte) (bool, error) {
 func (v *Verifier) VerifyWithContext(message, signature, context []byte) (bool, error) {
 	if v == nil {
 		return false, ErrAlgorithmRequired
+	}
+	if _, err := normalizeAlg(v.alg); err != nil {
+		return false, err
 	}
 	return VerifyWithContext(v.alg, message, signature, context, v.publicKey)
 }

@@ -36,8 +36,19 @@ func TestSignVerifyFalcon512(t *testing.T) {
 	testSignVerifyAlg(t, AlgFalcon512)
 }
 
+func TestSignVerifyFalconPadded512(t *testing.T) {
+	testSignVerifyAlg(t, AlgFalconPadded512)
+}
+
+func TestSignVerifySLHDSAPureSHA2_128F(t *testing.T) {
+	testSignVerifyAlg(t, AlgSLHDSAPureSHA2_128F)
+}
+
 func testSignVerifyAlg(t *testing.T, alg string) {
 	t.Helper()
+	if !IsAlgorithmEnabled(alg) {
+		t.Skipf("%s is not enabled in this liboqs build", alg)
+	}
 	msg := []byte("pqc sign/verify test")
 
 	s, err := Generate(alg)
@@ -121,6 +132,42 @@ func TestNewRoundTrip(t *testing.T) {
 	}
 }
 
+func TestNewDoesNotWipeCallerSecretKey(t *testing.T) {
+	s, err := Generate(AlgMLDSA65)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Clean)
+	sk := s.SecretKey()
+	pk := s.PublicKey()
+	copySK := append([]byte(nil), sk...)
+
+	loaded, err := New(s.Algorithm(), sk, pk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(loaded.Clean)
+	if !bytes.Equal(sk, copySK) {
+		t.Fatal("New must not wipe the caller secret key buffer")
+	}
+}
+
+func TestNewRejectsMismatchedKeyPair(t *testing.T) {
+	a, err := Generate(AlgMLDSA65)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Clean)
+	b, err := Generate(AlgMLDSA65)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(b.Clean)
+	if _, err := New(a.Algorithm(), a.SecretKey(), b.PublicKey()); !errors.Is(err, ErrKeyPairMismatch) {
+		t.Fatalf("got %v, want ErrKeyPairMismatch", err)
+	}
+}
+
 func TestNewRejectsWrongKeyLength(t *testing.T) {
 	s, err := Generate(AlgMLDSA65)
 	if err != nil {
@@ -144,9 +191,47 @@ func TestGenerateRequiresAlgorithm(t *testing.T) {
 	}
 }
 
+func TestNewRequiresAlgorithm(t *testing.T) {
+	if _, err := New("", []byte{1}, []byte{1}); !errors.Is(err, ErrAlgorithmRequired) {
+		t.Fatalf("got %v, want ErrAlgorithmRequired", err)
+	}
+}
+
+func TestVerifyRequiresAlgorithm(t *testing.T) {
+	if _, err := Verify("", []byte("m"), []byte{1}, []byte{1}); !errors.Is(err, ErrAlgorithmRequired) {
+		t.Fatalf("Verify: got %v, want ErrAlgorithmRequired", err)
+	}
+	if _, err := NewVerifier("", []byte{1}); !errors.Is(err, ErrAlgorithmRequired) {
+		t.Fatalf("NewVerifier: got %v, want ErrAlgorithmRequired", err)
+	}
+	v := &Verifier{}
+	if _, err := v.Verify([]byte("m"), []byte{1}); !errors.Is(err, ErrAlgorithmRequired) {
+		t.Fatalf("Verifier: got %v, want ErrAlgorithmRequired", err)
+	}
+}
+
+func TestSignRequiresAlgorithm(t *testing.T) {
+	s := &Signer{secretKey: []byte{1}}
+	if _, err := s.Sign([]byte("x")); !errors.Is(err, ErrAlgorithmRequired) {
+		t.Fatalf("got %v, want ErrAlgorithmRequired", err)
+	}
+}
+
 func TestGenerateUnknownAlgorithm(t *testing.T) {
-	if _, err := Generate("not-a-real-algorithm"); err == nil {
-		t.Fatal("expected error for unknown algorithm")
+	if _, err := Generate("not-a-real-algorithm"); !errors.Is(err, ErrUnsupportedAlgorithm) {
+		t.Fatalf("got %v, want ErrUnsupportedAlgorithm", err)
+	}
+}
+
+func TestGenerateRejectsOffListAlgorithm(t *testing.T) {
+	if _, err := Generate("MAYO-1"); !errors.Is(err, ErrUnsupportedAlgorithm) {
+		t.Fatalf("got %v, want ErrUnsupportedAlgorithm", err)
+	}
+	if _, err := Generate("SLH_DSA_SHA2_256_PREHASH_SHA2_128F"); !errors.Is(err, ErrUnsupportedAlgorithm) {
+		t.Fatalf("prehash: got %v, want ErrUnsupportedAlgorithm", err)
+	}
+	if IsAlgorithmEnabled("MAYO-1") {
+		t.Fatal("off-list algorithm should not report as enabled")
 	}
 }
 
@@ -259,9 +344,22 @@ func TestSignWithContextUnsupported(t *testing.T) {
 }
 
 func TestEnabledAlgorithms(t *testing.T) {
+	supported := SupportedAlgorithms()
+	if len(supported) == 0 {
+		t.Fatal("expected supported algorithms")
+	}
 	algs := EnabledAlgorithms()
 	if len(algs) == 0 {
 		t.Fatal("expected enabled algorithms")
+	}
+	allow := make(map[string]struct{}, len(supported))
+	for _, alg := range supported {
+		allow[alg] = struct{}{}
+	}
+	for _, alg := range algs {
+		if _, ok := allow[alg]; !ok {
+			t.Fatalf("EnabledAlgorithms returned off-list %q", alg)
+		}
 	}
 	if !IsAlgorithmEnabled(AlgMLDSA65) {
 		t.Fatal("ML-DSA-65 should be enabled")
@@ -269,8 +367,8 @@ func TestEnabledAlgorithms(t *testing.T) {
 	if IsAlgorithmEnabled("") {
 		t.Fatal("empty algorithm should not be enabled")
 	}
-	if Version() == "" {
-		t.Fatal("expected liboqs version")
+	if err := checkLiboqsVersion(); err != nil {
+		t.Fatal(err)
 	}
 
 	d, err := AlgorithmDetails(AlgMLDSA65)
@@ -282,5 +380,8 @@ func TestEnabledAlgorithms(t *testing.T) {
 	}
 	if _, err := AlgorithmDetails(""); !errors.Is(err, ErrAlgorithmRequired) {
 		t.Fatalf("got %v, want ErrAlgorithmRequired", err)
+	}
+	if _, err := AlgorithmDetails("MAYO-1"); !errors.Is(err, ErrUnsupportedAlgorithm) {
+		t.Fatalf("got %v, want ErrUnsupportedAlgorithm", err)
 	}
 }

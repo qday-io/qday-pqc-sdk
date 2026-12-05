@@ -21,9 +21,8 @@ vet:
 	go vet ./...
 
 example:
-	go run ./examples/sign
-	go run ./examples/verify
-	go run ./examples/mnemonic
+	go run ./examples/sign -alg ML-DSA-65 | go run ./examples/verify -alg ML-DSA-65
+	go run ./examples/mnemonic -alg ML-DSA-65 | go run ./examples/verify -alg ML-DSA-65
 
 tidy:
 	go mod tidy

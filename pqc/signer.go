@@ -8,13 +8,12 @@ import (
 	"github.com/open-quantum-safe/liboqs-go/oqs"
 )
 
-// keygenMu serializes liboqs keygen so a mnemonic-derived RNG cannot race
-// with another Generate or GenerateFromMnemonic call.
-var keygenMu sync.Mutex
+const keyPairProbe = "qday-pqc-sdk/key-check/v1"
 
-// Signer holds a post-quantum key pair and can create detached signatures.
-// Sign is safe for concurrent use.
+// Signer is the signing flow: it holds a key pair and creates detached
+// signatures. It does not verify. Sign is safe for concurrent use.
 type Signer struct {
+	mu        sync.Mutex
 	alg       string
 	secretKey []byte
 	publicKey []byte
@@ -27,8 +26,6 @@ func Generate(alg string) (*Signer, error) {
 	if err != nil {
 		return nil, err
 	}
-	keygenMu.Lock()
-	defer keygenMu.Unlock()
 	return generateLocked(alg)
 }
 
@@ -53,21 +50,22 @@ func generateLocked(alg string) (*Signer, error) {
 	}, nil
 }
 
-// New reconstructs a Signer from an existing key pair.
+// New reconstructs a Signer from an existing key pair. secretKey is copied;
+// the caller’s buffer is left unchanged. secretKey and publicKey must match.
 func New(alg string, secretKey, publicKey []byte) (*Signer, error) {
 	alg, err := normalizeAlg(alg)
 	if err != nil {
 		return nil, err
 	}
 
-	sig := oqs.Signature{}
-	defer sig.Clean()
-
-	if err := sig.Init(alg, secretKey); err != nil {
+	tmp := oqs.Signature{}
+	if err := tmp.Init(alg, nil); err != nil {
+		tmp.Clean()
 		return nil, fmt.Errorf("init signer %q: %w", alg, err)
 	}
+	details := tmp.Details()
+	tmp.Clean()
 
-	details := sig.Details()
 	if len(secretKey) != details.LengthSecretKey {
 		return nil, fmt.Errorf("%w: secret key length %d, want %d", ErrInvalidKeyLength, len(secretKey), details.LengthSecretKey)
 	}
@@ -75,12 +73,32 @@ func New(alg string, secretKey, publicKey []byte) (*Signer, error) {
 		return nil, fmt.Errorf("%w: public key length %d, want %d", ErrInvalidKeyLength, len(publicKey), details.LengthPublicKey)
 	}
 
-	return &Signer{
+	s := &Signer{
 		alg:       alg,
 		secretKey: bytes.Clone(secretKey),
 		publicKey: bytes.Clone(publicKey),
 		details:   detailsFrom(details),
-	}, nil
+	}
+	if err := s.checkKeyPair(); err != nil {
+		s.Clean()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Signer) checkKeyPair() error {
+	sig, err := s.sign([]byte(keyPairProbe), nil)
+	if err != nil {
+		return fmt.Errorf("key pair check: %w", err)
+	}
+	ok, err := Verify(s.alg, []byte(keyPairProbe), sig, s.publicKey)
+	if err != nil {
+		return fmt.Errorf("key pair check: %w", err)
+	}
+	if !ok {
+		return ErrKeyPairMismatch
+	}
+	return nil
 }
 
 // Algorithm returns the liboqs signature name, e.g. ML-DSA-65.
@@ -104,6 +122,8 @@ func (s *Signer) SecretKey() []byte {
 	if s == nil {
 		return nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return bytes.Clone(s.secretKey)
 }
 
@@ -128,7 +148,16 @@ func (s *Signer) SignWithContext(message, context []byte) ([]byte, error) {
 }
 
 func (s *Signer) sign(message, context []byte) ([]byte, error) {
-	if s == nil || len(s.secretKey) == 0 {
+	if s == nil {
+		return nil, ErrSignerCleaned
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, err := normalizeAlg(s.alg); err != nil {
+		return nil, err
+	}
+	if len(s.secretKey) == 0 {
 		return nil, ErrSignerCleaned
 	}
 	if len(context) > 0 && !s.details.SigWithCtxSupport {
@@ -162,7 +191,12 @@ func (s *Signer) sign(message, context []byte) ([]byte, error) {
 // Clean zeroes the in-memory secret key. The Signer must not be used after
 // Clean except to read Algorithm, PublicKey, or Details.
 func (s *Signer) Clean() {
-	if s == nil || len(s.secretKey) == 0 {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.secretKey) == 0 {
 		return
 	}
 	oqs.MemCleanse(s.secretKey)

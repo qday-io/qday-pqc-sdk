@@ -3,26 +3,26 @@
 // It wraps [liboqs-go] (ML-DSA / FIPS 204 and other algorithms enabled in
 // liboqs). Building requires CGO and a system liboqs installation.
 //
-// Typical local use:
+// Sign and verify are independent flows. They share only algorithm names and
+// encodings. A verifier never holds a secret key; a signer never verifies.
+//
+// Sign (secret key stays on this side):
 //
 //	signer, err := pqc.Generate(pqc.AlgMLDSA65)
 //	if err != nil {
 //		return err
 //	}
+//	defer signer.Clean()
 //	sig, err := signer.Sign([]byte("hello pqc"))
-//	if err != nil {
-//		return err
-//	}
-//	ok, err := pqc.Verify(signer.Algorithm(), []byte("hello pqc"), sig, signer.PublicKey())
+//	// publish algorithm, message, signature, and signer.PublicKey()
 //
-// Reconstruct a signer from key bytes with [New]:
+// Verify (public key only; typically another process):
 //
-//	signer, err := pqc.New(alg, secretKey, publicKey)
+//	ok, err := pqc.Verify(alg, message, signature, publicKey)
 //
-// Derive a key pair from a BIP-39 mnemonic with [GenerateFromMnemonic]:
-//
-//	mnemonic, err := pqc.NewMnemonic(24)
-//	signer, err := pqc.GenerateFromMnemonic(pqc.AlgMLDSA65, mnemonic, "")
+// Reconstruct a signer from key bytes with [New]. Derive an ML-DSA key pair
+// from a BIP-39 mnemonic with [GenerateFromMnemonic] (FIPS 204 KeyGen_internal
+// in this package; sign still uses liboqs). Both belong to the sign flow.
 //
 // [liboqs-go]: https://github.com/open-quantum-safe/liboqs-go
 package pqc

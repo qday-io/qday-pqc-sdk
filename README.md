@@ -1,13 +1,21 @@
 # qday-pqc-sdk
 
-Go SDK for post-quantum **sign** and **verify**. It does not implement the algorithms itself: every `Generate` / `Sign` / `Verify` call goes through [liboqs](https://github.com/open-quantum-safe/liboqs) (C) via [liboqs-go](https://github.com/open-quantum-safe/liboqs-go) v0.16.0 (ML-DSA / FIPS 204).
+Go SDK for post-quantum **sign** and **verify**. It does not implement the algorithms itself: every `Generate` / `Sign` / `Verify` call goes through [liboqs](https://github.com/open-quantum-safe/liboqs) (C) via [liboqs-go](https://github.com/open-quantum-safe/liboqs-go) v0.16.0 (ML-DSA / FIPS 204, SLH-DSA / FIPS 205, Falcon, and others).
 
 ```
 pqc/                 keygen, sign, verify, mnemonic, encodings
-examples/sign/       generate keys and sign
-examples/verify/     verify with a public key only
-examples/mnemonic/   BIP-39 mnemonic to key pair
+examples/sign/       sign flow: generate keys and sign
+examples/verify/     verify flow: public key only
+examples/mnemonic/   sign flow: BIP-39 mnemonic → ML-DSA key pair, then sign (ML-DSA only)
 ```
+
+Sign and verify are independent processes. The signer publishes algorithm, message, signature, and public key. The verifier never sees a secret key.
+
+```bash
+go run ./examples/sign -alg ML-DSA-65 | go run ./examples/verify -alg ML-DSA-65
+```
+
+The algorithm must be passed explicitly on both sides. Empty or unknown names return `pqc.ErrAlgorithmRequired` / `pqc.ErrUnsupportedAlgorithm`.
 
 Any machine or container that **builds or runs** code importing this module must have a matching liboqs shared library. Pure-Go `go get` is not enough.
 
@@ -132,34 +140,20 @@ make example
 
 ## Usage
 
+### Sign
+
+Secret key stays in this process. Publish algorithm, message, signature, and public key.
+
 ```go
-package main
+signer, err := pqc.Generate(pqc.AlgMLDSA65)
+if err != nil {
+	log.Fatal(err)
+}
+defer signer.Clean()
 
-import (
-	"fmt"
-	"log"
-
-	"github.com/qday-io/qday-pqc-sdk/pqc"
-)
-
-func main() {
-	signer, err := pqc.Generate(pqc.AlgMLDSA65)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer signer.Clean()
-
-	msg := []byte("hello pqc")
-	sig, err := signer.Sign(msg)
-	if err != nil {
-		log.Fatal(err)
-	}
-
-	ok, err := pqc.Verify(signer.Algorithm(), msg, sig, signer.PublicKey())
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println(ok)
+sig, err := signer.Sign([]byte("hello pqc"))
+if err != nil {
+	log.Fatal(err)
 }
 ```
 
@@ -170,51 +164,83 @@ mnemonic, err := pqc.NewMnemonic(24)
 signer, err := pqc.GenerateFromMnemonic(pqc.AlgMLDSA65, mnemonic, "")
 ```
 
-The same mnemonic, passphrase, and algorithm reproduce the same key pair on the same liboqs version. `pqc.ValidateMnemonic` checks a phrase before deriving.
+> **Mnemonic is ML-DSA only.** `GenerateFromMnemonic` accepts `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87`. Falcon, Falcon-padded, and SLH-DSA are valid for `Generate` / `Sign` / `Verify`, but **not** for mnemonic derivation — they return `pqc.ErrMnemonicAlgorithm`. The allowlist below is not the mnemonic allowlist.
 
-Rebuild a signer from existing key bytes with `pqc.New(alg, secretKey, publicKey)`. Verify against a public key only with `pqc.NewVerifier`. ML-DSA context strings use `SignWithContext` / `VerifyWithContext`. Call `signer.Clean()` when finished so the secret key is wiped.
+The BIP-39 seed is reduced to the FIPS 204 32-byte ξ and expanded with `KeyGen_internal` in this SDK (not a liboqs-internal symbol). Entropy must match the algorithm: 12 words for `ML-DSA-44`, 18 for `ML-DSA-65`, 24 for `ML-DSA-87`. Too few words returns `pqc.ErrMnemonicEntropy`. The same mnemonic, passphrase, and algorithm reproduce the same key pair. `pqc.ValidateMnemonic` checks a phrase before deriving. Rebuild a signer from existing key bytes with `pqc.New(alg, secretKey, publicKey)`; a secret/public mismatch returns `pqc.ErrKeyPairMismatch`. `New` copies the secret key and does not wipe the caller’s buffer. ML-DSA context strings use `SignWithContext`. Call `signer.Clean()` when finished so the secret key is wiped. The linked liboqs must be 0.16.x.
 
-| API | Description |
-| --- | --- |
-| `pqc.Generate` | New key pair (liboqs random keygen) |
-| `pqc.NewMnemonic` | New BIP-39 English mnemonic (12–24 words) |
-| `pqc.GenerateFromMnemonic` | Key pair from mnemonic + optional passphrase |
-| `pqc.ValidateMnemonic` | Check a BIP-39 phrase |
-| `pqc.New` | Reconstruct from secret and public key bytes |
-| `(*Signer).Sign` | Detached signature (liboqs sign) |
-| `(*Signer).SignWithContext` | Detached signature with a context string |
-| `(*Signer).Clean` | Zero the in-memory secret key |
-| `pqc.Verify` / `pqc.NewVerifier` | Verify a signature (liboqs verify) |
-| `pqc.VerifyWithContext` | Verify with the same context string used at sign time |
-| `pqc.AlgorithmDetails` | Key and signature sizes for an algorithm, no key pair |
-| `pqc.Version` | Linked liboqs version |
-| `pqc.EnabledAlgorithms` | Signature names enabled in this liboqs build |
-| `pqc.EncodeBase64` / `DecodeBase64` | RFC 4648 encodings for keys and signatures |
+### Verify
 
-The `alg` string must be a name **enabled in the liboqs you linked**. `pqc.Generate("ML-DSA-65")` fails if that mechanism was compiled out.
+Public key only. This process does not generate keys or hold a secret key.
+
+```go
+ok, err := pqc.Verify(alg, message, signature, publicKey)
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+Or `pqc.NewVerifier(alg, publicKey)` when the same public key is used more than once. Use `VerifyWithContext` when the signer used `SignWithContext`.
+
+| Flow | API | Description |
+| --- | --- | --- |
+| Sign | `pqc.Generate` | New key pair (liboqs random keygen) |
+| Sign | `pqc.NewMnemonic` | New BIP-39 English mnemonic (12–24 words) |
+| Sign | `pqc.GenerateFromMnemonic` | ML-DSA key pair from mnemonic + optional passphrase |
+| Sign | `pqc.ValidateMnemonic` | Check a BIP-39 phrase |
+| Sign | `pqc.New` | Reconstruct from secret and public key bytes |
+| Sign | `(*Signer).Sign` | Detached signature (liboqs sign) |
+| Sign | `(*Signer).SignWithContext` | Detached signature with a context string |
+| Sign | `(*Signer).Clean` | Zero the in-memory secret key |
+| Verify | `pqc.Verify` / `pqc.NewVerifier` | Verify a signature (liboqs verify) |
+| Verify | `pqc.VerifyWithContext` | Verify with the same context string used at sign time |
+| Either | `pqc.AlgorithmDetails` | Key and signature sizes for an algorithm, no key pair |
+| Either | `pqc.Version` | Linked liboqs version |
+| Either | `pqc.SupportedAlgorithms` | Algorithms this SDK accepts |
+| Either | `pqc.EnabledAlgorithms` | Supported algorithms also enabled in this liboqs build |
+| Either | `pqc.EncodeBase64` / `DecodeBase64` | RFC 4648 encodings for keys and signatures |
+
+The `alg` argument is required and must be one of the constants below (or the matching string). Empty returns `pqc.ErrAlgorithmRequired`. Any other name, or a listed name compiled out of this liboqs, returns `pqc.ErrUnsupportedAlgorithm`. There is no default algorithm.
 
 ## Algorithms
 
-Must be a signature algorithm **enabled in liboqs 0.16**. Default is `ML-DSA-65`.
+Only the following names are accepted. Callers must pass one explicitly.
 
-**Recommended — ML-DSA (FIPS 204)**
+`Generate`, `New`, `Sign`, and `Verify` accept every name in this section (when enabled in the linked liboqs). **`GenerateFromMnemonic` does not:** it only accepts the three ML-DSA rows. Falcon and SLH-DSA return `pqc.ErrMnemonicAlgorithm`.
+
+**ML-DSA (FIPS 204)** — the only family that supports BIP-39 mnemonic keygen
 
 | Constant | Value | NIST category | Notes |
 | --- | --- | --- | --- |
-| `pqc.AlgMLDSA44` | `ML-DSA-44` | 2 | Smaller keys/signatures |
-| `pqc.AlgMLDSA65` | `ML-DSA-65` | 3 | Default |
-| `pqc.AlgMLDSA87` | `ML-DSA-87` | 5 | Highest of the three |
+| `pqc.AlgMLDSA44` | `ML-DSA-44` | 2 | Smaller keys/signatures; mnemonic OK (12+ words) |
+| `pqc.AlgMLDSA65` | `ML-DSA-65` | 3 | Balanced size; mnemonic OK (18+ words) |
+| `pqc.AlgMLDSA87` | `ML-DSA-87` | 5 | Highest of the three; mnemonic OK (24 words) |
 
-Also commonly used: `pqc.AlgFalcon512`, `pqc.AlgFalcon1024`.
+**Falcon** — sign/verify only; no mnemonic
 
-**Also enabled in a typical liboqs 0.16 build** (exact names, case-sensitive):
+| Constant | Value | Notes |
+| --- | --- | --- |
+| `pqc.AlgFalcon512` | `Falcon-512` | Variable-length signatures |
+| `pqc.AlgFalcon1024` | `Falcon-1024` | Variable-length signatures |
+| `pqc.AlgFalconPadded512` | `Falcon-padded-512` | Fixed-length padded signatures |
+| `pqc.AlgFalconPadded1024` | `Falcon-padded-1024` | Fixed-length padded signatures |
 
-- Falcon: `Falcon-512`, `Falcon-1024`, `Falcon-padded-512`, `Falcon-padded-1024`
-- MAYO: `MAYO-1`, `MAYO-2`, `MAYO-3`, `MAYO-5`
-- CROSS: `cross-rsdp-{128,192,256}-{balanced,fast,small}`, `cross-rsdpg-{128,192,256}-{balanced,fast,small}`
-- UOV: `OV-{Is,Ip,III,V}` and `-pkc` / `-pkc-skc` variants
-- SNOVA: `SNOVA_24_5_4`, `SNOVA_24_5_4_SHAKE`, `SNOVA_24_5_4_esk`, `SNOVA_24_5_4_SHAKE_esk`, `SNOVA_37_17_2`, `SNOVA_25_8_3`, `SNOVA_56_25_2`, `SNOVA_49_11_3`, `SNOVA_37_8_4`, `SNOVA_24_5_5`, `SNOVA_60_10_4`, `SNOVA_29_6_5`
-- MQOM: `mqom2_cat{1,3,5}_gf16_{fast,short}_r{3,5}`
-- SLH-DSA (FIPS 205): `SLH_DSA_PURE_SHA2_{128,192,256}{S,F}`, `SLH_DSA_PURE_SHAKE_{128,192,256}{S,F}`, plus many `SLH_DSA_*_PREHASH_*` names
+**SLH-DSA (FIPS 205), pure** — sign/verify only; no mnemonic
 
-List names at runtime with `pqc.EnabledAlgorithms()`. An unknown name fails at keygen. Dilithium and SPHINCS+ names are **not** valid in liboqs 0.16.
+`S` is small (slower sign), `F` is fast (larger signatures). NIST categories: 128 → 1, 192 → 3, 256 → 5.
+
+| Constant | Value |
+| --- | --- |
+| `pqc.AlgSLHDSAPureSHA2_128S` | `SLH_DSA_PURE_SHA2_128S` |
+| `pqc.AlgSLHDSAPureSHA2_128F` | `SLH_DSA_PURE_SHA2_128F` |
+| `pqc.AlgSLHDSAPureSHA2_192S` | `SLH_DSA_PURE_SHA2_192S` |
+| `pqc.AlgSLHDSAPureSHA2_192F` | `SLH_DSA_PURE_SHA2_192F` |
+| `pqc.AlgSLHDSAPureSHA2_256S` | `SLH_DSA_PURE_SHA2_256S` |
+| `pqc.AlgSLHDSAPureSHA2_256F` | `SLH_DSA_PURE_SHA2_256F` |
+| `pqc.AlgSLHDSAPureSHAKE_128S` | `SLH_DSA_PURE_SHAKE_128S` |
+| `pqc.AlgSLHDSAPureSHAKE_128F` | `SLH_DSA_PURE_SHAKE_128F` |
+| `pqc.AlgSLHDSAPureSHAKE_192S` | `SLH_DSA_PURE_SHAKE_192S` |
+| `pqc.AlgSLHDSAPureSHAKE_192F` | `SLH_DSA_PURE_SHAKE_192F` |
+| `pqc.AlgSLHDSAPureSHAKE_256S` | `SLH_DSA_PURE_SHAKE_256S` |
+| `pqc.AlgSLHDSAPureSHAKE_256F` | `SLH_DSA_PURE_SHAKE_256F` |
+
+Names outside this list (MAYO, CROSS, UOV, SNOVA, MQOM, SLH-DSA prehash, Dilithium, SPHINCS+) return `ErrUnsupportedAlgorithm`. List the accepted, currently linked set with `pqc.EnabledAlgorithms()`.
