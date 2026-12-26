@@ -132,6 +132,7 @@ type Details struct {
 	Version            string
 	ClaimedNISTLevel   int
 	IsEUFCMA           bool
+	IsSUFCMA           bool
 	SigWithCtxSupport  bool
 	LengthPublicKey    int
 	LengthSecretKey    int
@@ -140,11 +141,12 @@ type Details struct {
 
 func (d Details) String() string {
 	return fmt.Sprintf(
-		"Name: %s\nVersion: %s\nClaimed NIST level: %d\nIs EUF_CMA: %v\nContext string: %v\nLength public key (bytes): %d\nLength secret key (bytes): %d\nMax length signature (bytes): %d",
+		"Name: %s\nVersion: %s\nClaimed NIST level: %d\nIs EUF_CMA: %v\nIs SUF_CMA: %v\nContext string: %v\nLength public key (bytes): %d\nLength secret key (bytes): %d\nMax length signature (bytes): %d",
 		d.Name,
 		d.Version,
 		d.ClaimedNISTLevel,
 		d.IsEUFCMA,
+		d.IsSUFCMA,
 		d.SigWithCtxSupport,
 		d.LengthPublicKey,
 		d.LengthSecretKey,
@@ -158,6 +160,7 @@ func detailsFrom(d oqs.SignatureDetails) Details {
 		Version:            d.Version,
 		ClaimedNISTLevel:   d.ClaimedNISTLevel,
 		IsEUFCMA:           d.IsEUFCMA,
+		IsSUFCMA:           d.IsSUFCMA,
 		SigWithCtxSupport:  d.SigWithCtxSupport,
 		LengthPublicKey:    d.LengthPublicKey,
 		LengthSecretKey:    d.LengthSecretKey,
