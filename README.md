@@ -1,6 +1,6 @@
 # qday-pqc-sdk
 
-Go SDK for post-quantum **sign** and **verify**. It does not implement the algorithms itself: every `Generate` / `Sign` / `Verify` call goes through [liboqs](https://github.com/open-quantum-safe/liboqs) (C) via [liboqs-go](https://github.com/open-quantum-safe/liboqs-go) v0.16.0 (ML-DSA / FIPS 204, SLH-DSA / FIPS 205, Falcon, and others).
+Go SDK for post-quantum **sign** and **verify**. It does not implement the algorithms itself: every `Generate` / `Sign` / `Verify` call goes through [liboqs](https://github.com/open-quantum-safe/liboqs) (C) via [liboqs-go](https://github.com/open-quantum-safe/liboqs-go) v0.17.0 (ML-DSA / FIPS 204, SLH-DSA / FIPS 205, Falcon, and others).
 
 ```
 pqc/                 keygen, sign, verify, mnemonic, encodings
@@ -25,13 +25,13 @@ Any machine or container that **builds or runs** code importing this module must
 
 | Piece | Role |
 | --- | --- |
-| liboqs **0.16.x** | C library (`liboqs.so` / `liboqs.dylib`) that performs keygen, sign, verify |
+| liboqs **0.17.x** | C library (`liboqs.so` / `liboqs.dylib`) that performs keygen, sign, verify |
 | `oqs/oqs.h` | Headers used at **compile** time (CGO) |
 | pkg-config + `liboqs-go.pc` | Tells CGO where those headers and libs are |
 | `CGO_ENABLED=1` | Required; this SDK cannot build with CGO off |
 | Runtime loader path | Process must find `liboqs` when the binary starts |
 
-Use **liboqs 0.16**, the same series as `liboqs-go v0.16.0`. A different major/minor can fail at link time or reject algorithm names (Dilithium and SPHINCS+ names are not valid in 0.16).
+Use **liboqs 0.17**, the same series as `liboqs-go v0.17.0`. A different major/minor can fail at link time or reject algorithm names (Dilithium and SPHINCS+ names are not valid in 0.17).
 
 Check the library your process actually loaded:
 
@@ -48,14 +48,14 @@ fmt.Println(pqc.EnabledAlgorithms())  // signature names compiled into that buil
 brew install liboqs pkgconf openssl@3
 ```
 
-Headers and dylib typically land in `/opt/homebrew` (Apple Silicon) or `/usr/local` (Intel).
+Headers and dylib typically land in `/opt/homebrew` (Apple Silicon) or `/usr/local` (Intel). Confirm the bottle is **0.17.x**.
 
 **Linux (from source, recommended)**
 
 Needs a C compiler, CMake, Ninja or Make, and OpenSSL headers (`libssl-dev` on Debian/Ubuntu).
 
 ```bash
-git clone --depth 1 --branch 0.16.0 https://github.com/open-quantum-safe/liboqs.git
+git clone --depth 1 --branch 0.17.0 https://github.com/open-quantum-safe/liboqs.git
 cmake -S liboqs -B liboqs/build -GNinja \
     -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_SHARED_LIBS=ON \
@@ -94,7 +94,7 @@ You should see `-I…/include` and `-L… -loqs`. If pkg-config says the package
 **Linux** (liboqs in `/usr/local`): after `go mod download`, liboqs-go already ships a `.pc` for that prefix:
 
 ```bash
-export PKG_CONFIG_PATH="$(go env GOMODCACHE)/github.com/open-quantum-safe/liboqs-go@v0.16.0/.config${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export PKG_CONFIG_PATH="$(go env GOMODCACHE)/github.com/open-quantum-safe/liboqs-go@v0.17.0/.config${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export CGO_ENABLED=1
 export LD_LIBRARY_PATH="/usr/local/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
@@ -107,7 +107,7 @@ cat > "$HOME/.local/lib/pkgconfig/liboqs-go.pc" <<'EOF'
 prefix=/opt/homebrew
 Name: liboqs-go
 Description: Go bindings for liboqs
-Version: 0.16.0
+Version: 0.17.0
 Cflags: -I${prefix}/include
 Ldflags: '-extldflags "-Wl,-stack_size -Wl,0x1000000"'
 Libs: -L${prefix}/lib -loqs -L${prefix}/opt/openssl@3/lib -lcrypto
@@ -166,7 +166,7 @@ signer, err := pqc.GenerateFromMnemonic(pqc.AlgMLDSA65, mnemonic, "")
 
 > **Mnemonic is ML-DSA only.** `GenerateFromMnemonic` accepts `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87`. Falcon, Falcon-padded, and SLH-DSA are valid for `Generate` / `Sign` / `Verify`, but **not** for mnemonic derivation — they return `pqc.ErrMnemonicAlgorithm`. The allowlist below is not the mnemonic allowlist.
 
-The BIP-39 seed is reduced to the FIPS 204 32-byte ξ and expanded with `KeyGen_internal` in this SDK (not a liboqs-internal symbol). Entropy must match the algorithm: 12 words for `ML-DSA-44`, 18 for `ML-DSA-65`, 24 for `ML-DSA-87`. Too few words returns `pqc.ErrMnemonicEntropy`. The same mnemonic, passphrase, and algorithm reproduce the same key pair. `pqc.ValidateMnemonic` checks a phrase before deriving. Rebuild a signer from existing key bytes with `pqc.New(alg, secretKey, publicKey)`; a secret/public mismatch returns `pqc.ErrKeyPairMismatch`. `New` copies the secret key and does not wipe the caller’s buffer. ML-DSA context strings use `SignWithContext`. Call `signer.Clean()` when finished so the secret key is wiped. The linked liboqs must be 0.16.x.
+The BIP-39 seed is reduced to the FIPS 204 32-byte ξ and expanded with `KeyGen_internal` in this SDK (not a liboqs-internal symbol). Entropy must match the algorithm: 12 words for `ML-DSA-44`, 18 for `ML-DSA-65`, 24 for `ML-DSA-87`. Too few words returns `pqc.ErrMnemonicEntropy`. The same mnemonic, passphrase, and algorithm reproduce the same key pair. `pqc.ValidateMnemonic` checks a phrase before deriving. Rebuild a signer from existing key bytes with `pqc.New(alg, secretKey, publicKey)`; a secret/public mismatch returns `pqc.ErrKeyPairMismatch`. `New` copies the secret key and does not wipe the caller’s buffer. ML-DSA context strings use `SignWithContext`. Call `signer.Clean()` when finished so the secret key is wiped. The linked liboqs must be 0.17.x.
 
 ### Verify
 

@@ -8,8 +8,8 @@ var (
 	// ErrUnsupportedAlgorithm is returned when alg is not an explicit SDK
 	// allowlist name, or is not enabled in this liboqs build.
 	ErrUnsupportedAlgorithm = errors.New("unsupported algorithm")
-	// ErrLiboqsVersion is returned when the linked liboqs is not 0.16.x.
-	ErrLiboqsVersion = errors.New("liboqs 0.16.x required")
+	// ErrLiboqsVersion is returned when the linked liboqs is not 0.17.x.
+	ErrLiboqsVersion = errors.New("liboqs 0.17.x required")
 	// ErrMnemonicAlgorithm is returned when GenerateFromMnemonic is used with
 	// an algorithm other than ML-DSA-44/65/87.
 	ErrMnemonicAlgorithm = errors.New("mnemonic keygen supports ML-DSA only")

@@ -106,7 +106,7 @@ func normalizeAlg(alg string) (string, error) {
 
 func checkLiboqsVersion() error {
 	v := strings.TrimSpace(oqs.LiboqsVersion())
-	if v == "0.16" || strings.HasPrefix(v, "0.16.") || strings.HasPrefix(v, "0.16-") {
+	if v == "0.17" || strings.HasPrefix(v, "0.17.") || strings.HasPrefix(v, "0.17-") {
 		return nil
 	}
 	return fmt.Errorf("%w: got %q", ErrLiboqsVersion, v)
